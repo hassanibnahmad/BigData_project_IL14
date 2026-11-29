@@ -48,8 +48,45 @@ services:
     networks:
       - il14-network
 
+  postgres:
+    image: postgres:15-alpine
+    container_name: il14-postgres
+    hostname: postgres
+    environment:
+      POSTGRES_DB: il14
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgrespassword
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./grafana/init_db.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+    networks:
+      - il14-network
+
+  grafana:
+    image: grafana/grafana:10.4.0
+    container_name: il14-grafana
+    hostname: grafana
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning
+      - ./grafana/dashboards:/var/lib/grafana/dashboards
+    depends_on:
+      - postgres
+    networks:
+      - il14-network
+
 volumes:
   kafka_data:
+  postgres_data:
+  grafana_data:
 
 networks:
   il14-network:

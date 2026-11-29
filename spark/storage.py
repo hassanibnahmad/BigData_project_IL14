@@ -1,8 +1,14 @@
 """Section 4 storage paths and Hudi writes."""
 
 import os
+import sys
 from pathlib import Path
 from urllib.parse import urlsplit
+
+hadoop_default = r"C:\Users\PC\.gemini\antigravity\scratch\hadoop"
+if os.name == "nt" and "HADOOP_HOME" not in os.environ and os.path.exists(hadoop_default):
+    os.environ["HADOOP_HOME"] = hadoop_default
+    os.environ["PATH"] = os.path.join(hadoop_default, "bin") + os.pathsep + os.environ.get("PATH", "")
 
 from pyspark.sql import SparkSession, functions as F
 
@@ -20,16 +26,26 @@ def required_env(name):
 
 def storage_root(local_root):
     if local_root is not None:
-        return Path(local_root).resolve().as_uri()
+        p = Path(local_root).resolve()
+        p.mkdir(parents=True, exist_ok=True)
+        return str(p).replace("\\", "/")
     return f"s3a://{os.environ.get('IL14_BUCKET', 'il14')}"
 
 
 def session(name, root):
+    python_exe = sys.executable.replace("\\", "/")
+    hadoop_dir = hadoop_default.replace("\\", "/")
     builder = (
         SparkSession.builder.appName(name)
+        .master("local[1]")
         .config("spark.sql.session.timeZone", "UTC")
+        .config("spark.driver.host", "127.0.0.1")
+        .config("spark.driver.bindAddress", "127.0.0.1")
+        .config("spark.pyspark.python", python_exe)
+        .config("spark.pyspark.driver.python", python_exe)
+        .config("spark.driver.extraJavaOptions", f"-Dhadoop.home.dir={hadoop_dir}")
+        .config("spark.hadoop.io.native.lib.available", "false")
         .config("spark.serializer", "org.apache.spark.serializer.KryoSerializer")
-        .config("spark.sql.extensions", "org.apache.spark.sql.hudi.HoodieSparkSessionExtension")
     )
     if root.startswith("s3a://"):
         endpoint = urlsplit(required_env("IL14_S3_ENDPOINT"))
