@@ -227,7 +227,7 @@
         "basemap": {
           "config": {},
           "name": "Layer 0",
-          "type": "default"
+          "type": "open-street-map"
         },
         "controls": {
           "mouseWheelZoom": true,
@@ -244,8 +244,7 @@
                 "color": { "fixed": "blue" },
                 "opacity": 0.8,
                 "rotation": { "fixed": 0 },
-                "size": { "fixed": 8 },
-                "symbol": { "fixed": "circle" }
+                "size": { "fixed": 8 }
               }
             },
             "location": {
