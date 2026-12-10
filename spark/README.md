@@ -24,10 +24,36 @@ spark-submit --packages org.apache.hudi:hudi-spark3.5-bundle_2.12:1.1.1 \
 The separate Copy-on-Write table is `silver/mbta_observed_stop_delays_v1` below
 the local root. Each matched visit has a stable `stop_key`, service date, route,
 trip, stop, stop sequence, both timestamps, signed delay in seconds and
-computation time. Rerunning the same inputs upserts those visit keys. The job
-reports raw arrival row counts and distinct candidate visit counts separately.
+computation time. A successful run refreshes the full route and service date.
 It excludes missing timestamps, missing GTFS identities, unmatched schedules
 and visits with conflicting timestamps. Running with zero matches fails.
+
+The same batch also writes `gold/mbta_observed_coverage_v1` for that route and
+service date. It keeps source row counts (input records, missing actual time,
+missing GTFS identity and candidates) and distinct visit counts (candidates,
+matches, unmatched schedules, conflicting actual times and conflicting
+schedules). Match counts describe the supplied records and do not measure the
+proportion of all scheduled visits that were observed.
+
+After the historical batch succeeds, compute observed hourly Gold from Silver:
+
+```bash
+spark-submit --packages org.apache.hudi:hudi-spark3.5-bundle_2.12:1.1.1 \
+  spark/observed_route_hours.py \
+  --service-date 2026-11-20 --route-id 1 \
+  --early-tolerance-seconds 60 --late-tolerance-seconds 300 \
+  --local-root /tmp/il14-observed-route1
+```
+
+`gold/mbta_observed_route_hourly_v1` contains one row per service date, route
+and **scheduled UTC hour** with matched, early, on-time and late counts, the
+three percentages on a 0–100 scale, and mean, median, P90 and maximum signed
+delay in seconds. Median and P90 use Spark SQL's exact interpolated percentiles.
+The default on-time window includes both bounds: 60 seconds early through
+300 seconds late. Each row records the tolerances used. To calculate daily
+punctuality, divide summed on-time counts by summed matched counts. Recompute
+daily percentiles from Silver. Run the historical and hourly jobs sequentially
+with one writer per table. These tables are separate from the forecast outputs.
 
 ## Offline fixture
 

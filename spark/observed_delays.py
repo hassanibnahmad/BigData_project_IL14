@@ -11,9 +11,10 @@ from pyspark.sql import functions as F
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from spark.storage import session, storage_root, upsert_hudi
+from spark.storage import replace_hudi_scope, session, storage_root, upsert_hudi
 
 SILVER_OBSERVED = "silver/mbta_observed_stop_delays_v1"
+GOLD_OBSERVED_COVERAGE = "gold/mbta_observed_coverage_v1"
 STOP_VISIT = ["trip_id", "stop_id", "stop_sequence"]
 AGENCY_TIMEZONE = "America/New_York"
 
@@ -93,6 +94,24 @@ def match_arrivals(arrivals, archive, service_date):
     )
 
 
+def write_coverage(spark, root, service_date, route_id, input_counts, visit_counts, computed_at):
+    coverage = spark.range(1).select(
+        F.lit(service_date).alias("service_date"),
+        F.lit(route_id).alias("route_id"),
+        F.lit(sum(input_counts.values())).cast("long").alias("input_arrival_record_count"),
+        F.lit(input_counts.get("missing_actual_arrival", 0)).cast("long").alias("missing_actual_arrival_count"),
+        F.lit(input_counts.get("missing_gtfs_identity", 0)).cast("long").alias("missing_gtfs_identity_count"),
+        F.lit(input_counts.get("candidate", 0)).cast("long").alias("candidate_arrival_record_count"),
+        F.lit(sum(visit_counts.values())).cast("long").alias("candidate_visit_count"),
+        F.lit(visit_counts.get("matched", 0)).cast("long").alias("matched_visit_count"),
+        F.lit(visit_counts.get("unmatched_schedule", 0)).cast("long").alias("unmatched_schedule_count"),
+        F.lit(visit_counts.get("conflicting_actual_arrival", 0)).cast("long").alias("conflicting_actual_arrival_count"),
+        F.lit(visit_counts.get("conflicting_schedule", 0)).cast("long").alias("conflicting_schedule_count"),
+        F.lit(computed_at).alias("computed_at"),
+    ).withColumn("coverage_id", F.sha2(F.to_json(F.struct("service_date", "route_id")), 256))
+    upsert_hudi(coverage, root, GOLD_OBSERVED_COVERAGE, key="coverage_id", ordering="computed_at")
+
+
 def run_batch(spark, root, arrivals_path, archive_path, service_date, route_id):
     arrivals = select_arrivals(spark.read.parquet(arrivals_path), service_date, route_id).persist()
     try:
@@ -110,13 +129,16 @@ def run_batch(spark, root, arrivals_path, archive_path, service_date, route_id):
             if not visit_counts.get("matched"):
                 raise ValueError("No observed arrivals matched the requested GTFS timetable")
 
+            computed_at = datetime.now(timezone.utc)
             silver = visits.where(F.col("status") == "matched").select(
                 F.sha2(F.to_json(F.struct("service_date", "route_id", *STOP_VISIT)), 256).alias("stop_key"),
                 "service_date", "route_id", *STOP_VISIT,
                 "actual_arrival_at", "scheduled_arrival_at", "delay_seconds",
-                F.lit(datetime.now(timezone.utc)).alias("computed_at"),
+                F.lit(computed_at).alias("computed_at"),
             )
-            upsert_hudi(silver, root, SILVER_OBSERVED, key="stop_key", ordering="computed_at")
+            scope = (F.col("service_date") == F.lit(service_date)) & (F.col("route_id") == route_id)
+            replace_hudi_scope(silver, root, SILVER_OBSERVED, key="stop_key", scope=scope, computed_at=computed_at)
+            write_coverage(spark, root, service_date, route_id, input_counts, visit_counts, computed_at)
         finally:
             visits.unpersist()
     finally:

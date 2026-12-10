@@ -103,6 +103,22 @@ def upsert_hudi(rows, root, table, *, key, ordering):
     return write_hudi(rows, root, table, key=key, ordering=ordering, operation="upsert")
 
 
+def replace_hudi_scope(rows, root, table, *, key, scope, computed_at):
+    """Refresh a complete slice and remove keys that disappeared from that slice."""
+    updated = upsert_hudi(rows, root, table, key=key, ordering="computed_at")
+    path = f"{root}/{table}"
+    if not exists(rows.sparkSession, path):
+        return updated
+    obsolete = (
+        read_hudi_snapshot(rows.sparkSession, path).where(scope)
+        .join(rows.select(key), key, "left_anti")
+        .select(*rows.columns)
+        .withColumn("computed_at", F.lit(computed_at))
+    )
+    removed = write_hudi(obsolete, root, table, key=key, ordering="computed_at", operation="delete")
+    return updated or removed
+
+
 def write_quarantine(spark, rows, root):
     # This small side output uses a deterministic object name per Kafka offset.
     payload = F.to_json(
