@@ -1,0 +1,14 @@
+apiVersion: 1
+
+datasources:
+  - name: IL14 PostgreSQL
+    uid: il14-postgres
+    type: postgres
+    access: proxy
+    url: ${IL14_GRAFANA_DB_HOST}
+    user: ${IL14_GRAFANA_READONLY_DB_USER}
+    database: ${IL14_GRAFANA_DB_NAME}
+    isDefault: true
+    editable: false
+    secureJsonData:
+      password: ${IL14_GRAFANA_READONLY_DB_PASSWORD}

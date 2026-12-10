@@ -42,7 +42,12 @@ def kafka_records(spark, bootstrap, topic):
     )
 
 
-def start_stream(spark, *, source, trigger, root):
+def checkpoint_location(root, table, checkpoint_root=None):
+    base = checkpoint_root.rstrip("/") if checkpoint_root else f"{root}/checkpoints"
+    return f"{base}/{table}"
+
+
+def start_stream(spark, *, source, trigger, root, checkpoint_root=None):
     bootstrap = os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
     if source == "mbta":
         predictions_topic = os.environ.get("KAFKA_PREDICTIONS_TOPIC", "predictions_arrets")
@@ -73,7 +78,7 @@ def start_stream(spark, *, source, trigger, root):
 
     query = (
         kafka_records(spark, bootstrap, topic).writeStream.queryName(f"il14_{source}")
-        .option("checkpointLocation", f"{root}/checkpoints/{table}")
+        .option("checkpointLocation", checkpoint_location(root, table, checkpoint_root))
         .foreachBatch(process_batch)
     )
     if trigger == "available-now":
@@ -86,6 +91,10 @@ def main():
     parser.add_argument("--source", choices=(*SOURCES, "mbta"), required=True)
     parser.add_argument("--trigger", choices=("available-now", "continuous"), default="available-now")
     parser.add_argument("--local-root", type=Path, help="Use an isolated local Hudi and checkpoint directory")
+    parser.add_argument(
+        "--checkpoint-root",
+        help="Override the checkpoint base URI; defaults to the Hudi storage root",
+    )
     args = parser.parse_args()
     root = storage_root(args.local_root)
     spark = session(f"IL14 Silver {args.source}", root)
@@ -97,7 +106,13 @@ def main():
 
     signal.signal(signal.SIGTERM, stop_requested)
     try:
-        query = start_stream(spark, source=args.source, trigger=args.trigger, root=root)
+        query = start_stream(
+            spark,
+            source=args.source,
+            trigger=args.trigger,
+            root=root,
+            checkpoint_root=args.checkpoint_root,
+        )
         query.awaitTermination()
     except KeyboardInterrupt:
         print(f"Stopping {args.source} stream", flush=True)

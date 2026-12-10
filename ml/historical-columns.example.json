@@ -1,0 +1,14 @@
+{
+  "event_trip_id": "trip_id_gtfs",
+  "event_stop_id": "stop_id",
+  "event_route_id": "route_id",
+  "event_service_date": "service_date",
+  "event_stop_sequence": "gtfs_stop_sequence",
+  "observed_arrival": "tm_actual_arrival_dt",
+  "gtfs_trip_id": "trip_id",
+  "gtfs_stop_id": "stop_id",
+  "gtfs_stop_sequence": "stop_sequence",
+  "scheduled_arrival": "arrival_time",
+  "gtfs_active_date": "gtfs_active_date",
+  "gtfs_end_date": "gtfs_end_date"
+}

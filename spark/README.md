@@ -40,6 +40,7 @@ Use fresh topics and a new state directory for a new fixture run. Publish the fi
 - `available-now` processes the current backlog and exits. `continuous` keeps consuming through 10-second microbatches. Run at most one writer for each source and its checkpoint.
 - The two streams maintain separate checkpoints under `checkpoints/silver/`. A batch succeeds after the Hudi upsert and quarantine writes finish. A retry uses the same logical record keys and Kafka offset paths.
 - Shared deployment omits `--local-root` and sets `IL14_BUCKET`, `IL14_S3_ENDPOINT`, `AWS_ACCESS_KEY_ID`, and `AWS_SECRET_ACCESS_KEY`. Provide the exact GTFS snapshot URI to the stop stream. Make the Python modules and dependencies available to all Spark workers and the contract files available to the driver.
+- `--checkpoint-root` overrides only the checkpoint base URI; Hudi data still uses the storage root. Use a writable S3A prefix when available. For a one-off local run when MinIO denies checkpoint writes, a local `file:///...` URI works, but retries must reuse that same checkpoint directory.
 - For the hourly job, use UTC hour boundaries. The start is inclusive and the end is exclusive. In Airflow, use B's agreed hourly window. [Student C contract](../contracts/team/student-c/README.md)
 
 ## Live MBTA input from Student A

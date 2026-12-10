@@ -1,0 +1,234 @@
+{
+  "id": null,
+  "uid": "il14-serving-v1",
+  "title": "IL14 transit operations",
+  "tags": ["IL14", "MBTA"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "1m",
+  "time": {
+    "from": "now-30d",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "route",
+        "label": "Route",
+        "type": "query",
+        "datasource": {"type": "postgres", "uid": "il14-postgres"},
+        "query": "SELECT DISTINCT route_id FROM (SELECT route_id FROM public.il14_route_hourly UNION SELECT route_id FROM public.il14_delay_predictions UNION SELECT route_id FROM public.il14_stop_delays UNION SELECT route_id FROM public.il14_model_evaluation) routes ORDER BY route_id",
+        "definition": "SELECT DISTINCT route_id FROM (SELECT route_id FROM public.il14_route_hourly UNION SELECT route_id FROM public.il14_delay_predictions UNION SELECT route_id FROM public.il14_stop_delays UNION SELECT route_id FROM public.il14_model_evaluation) routes ORDER BY route_id",
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "refresh": 1,
+        "sort": 1,
+        "current": {"selected": true, "text": "All", "value": "$__all"}
+      },
+      {
+        "name": "dataset",
+        "label": "Dataset",
+        "type": "query",
+        "datasource": {"type": "postgres", "uid": "il14-postgres"},
+        "query": "SELECT DISTINCT dataset_id FROM (SELECT dataset_id FROM public.il14_route_hourly UNION SELECT dataset_id FROM public.il14_delay_predictions UNION SELECT dataset_id FROM public.il14_model_evaluation UNION SELECT dataset_id FROM public.il14_stop_delays) datasets ORDER BY dataset_id",
+        "definition": "SELECT DISTINCT dataset_id FROM (SELECT dataset_id FROM public.il14_route_hourly UNION SELECT dataset_id FROM public.il14_delay_predictions UNION SELECT dataset_id FROM public.il14_model_evaluation UNION SELECT dataset_id FROM public.il14_stop_delays) datasets ORDER BY dataset_id",
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "refresh": 1,
+        "sort": 1,
+        "current": {"selected": true, "text": "All", "value": "$__all"}
+      },
+      {
+        "name": "service_date",
+        "label": "Service date",
+        "type": "query",
+        "datasource": {"type": "postgres", "uid": "il14-postgres"},
+        "query": "SELECT service_date::text AS __text, service_date::text AS __value FROM (SELECT DISTINCT hour_start::date AS service_date FROM public.il14_route_hourly UNION SELECT DISTINCT service_date FROM public.il14_delay_predictions UNION SELECT DISTINCT service_date FROM public.il14_stop_delays UNION SELECT DISTINCT service_date FROM public.il14_model_evaluation) dates ORDER BY 1",
+        "definition": "SELECT service_date::text AS __text, service_date::text AS __value FROM (SELECT DISTINCT hour_start::date AS service_date FROM public.il14_route_hourly UNION SELECT DISTINCT service_date FROM public.il14_delay_predictions UNION SELECT DISTINCT service_date FROM public.il14_stop_delays UNION SELECT DISTINCT service_date FROM public.il14_model_evaluation) dates ORDER BY 1",
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "refresh": 1,
+        "sort": 1,
+        "current": {"selected": true, "text": "All", "value": "$__all"}
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Latest MBTA vehicle positions",
+      "type": "geomap",
+      "description": "Most recent Silver MBTA vehicle position per vehicle; this is the MBTA realtime feed, not simulated GPS.",
+      "datasource": {"type": "postgres", "uid": "il14-postgres"},
+      "gridPos": {"h": 12, "w": 24, "x": 0, "y": 0},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "mappings": [],
+          "custom": {
+            "hideFrom": {"tooltip": false, "viz": false, "legend": false}
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "view": {"id": "default", "lat": 42.36, "lon": -71.06, "zoom": 10},
+        "controls": {"mouseWheelZoom": true, "showZoom": true, "showAttribution": true},
+        "layers": [
+          {
+            "type": "markers",
+            "name": "MBTA realtime vehicles",
+            "config": {
+              "style": {
+                "color": {"fixed": "blue"},
+                "opacity": 0.8,
+                "rotation": {"fixed": 0},
+                "size": {"fixed": 6, "max": 15, "min": 2},
+                "symbol": {"fixed": "img/markers/marker.svg"},
+                "text": {"field": "vehicle_id", "fixed": ""}
+              }
+            },
+            "location": {"mode": "coords", "latitude": "latitude", "longitude": "longitude"},
+            "tooltip": true
+          }
+        ],
+        "basemap": {"type": "default", "name": "CartoDB"},
+        "tooltip": {"mode": "details"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawSql": "SELECT vehicle_timestamp AS time, vehicle_id, route_id, trip_id, latitude, longitude FROM public.il14_latest_vehicle_positions WHERE $__timeFilter(vehicle_timestamp) AND ('${route:raw}' = '.*' OR route_id IN (${route:sqlstring})) ORDER BY vehicle_timestamp DESC",
+          "datasource": {"type": "postgres", "uid": "il14-postgres"}
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Hourly delay averages",
+      "type": "timeseries",
+      "description": "MBTA realtime arrival estimates and simulated arrivals are separate series; delay values are seconds.",
+      "datasource": {"type": "postgres", "uid": "il14-postgres"},
+      "gridPos": {"h": 10, "w": 16, "x": 0, "y": 12},
+      "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []},
+      "options": {"legend": {"displayMode": "table", "placement": "bottom"}, "tooltip": {"mode": "multi"}},
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawSql": "SELECT hour_start AS time, 'MBTA realtime predicted delay' AS metric, predicted_mean_delay_seconds AS value FROM public.il14_route_hourly WHERE $__timeFilter(hour_start) AND predicted_stop_count > 0 AND dataset_id = 'live' AND ('${route:raw}' = '.*' OR route_id IN (${route:sqlstring})) AND hour_start::date::text ~ '${service_date:regex}' UNION ALL SELECT hour_start AS time, 'Simulated delay' AS metric, simulated_mean_delay_seconds AS value FROM public.il14_route_hourly WHERE $__timeFilter(hour_start) AND simulated_stop_count > 0 AND dataset_id ~ '${dataset:regex}' AND ('${route:raw}' = '.*' OR route_id IN (${route:sqlstring})) AND hour_start::date::text ~ '${service_date:regex}' ORDER BY time",
+          "datasource": {"type": "postgres", "uid": "il14-postgres"}
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Stops represented per hour",
+      "type": "timeseries",
+      "description": "Counts contributing to the MBTA realtime and simulated hourly averages.",
+      "datasource": {"type": "postgres", "uid": "il14-postgres"},
+      "gridPos": {"h": 10, "w": 8, "x": 16, "y": 12},
+      "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}},
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawSql": "SELECT hour_start AS time, 'MBTA realtime stops' AS metric, predicted_stop_count AS value FROM public.il14_route_hourly WHERE $__timeFilter(hour_start) AND dataset_id = 'live' AND ('${route:raw}' = '.*' OR route_id IN (${route:sqlstring})) AND hour_start::date::text ~ '${service_date:regex}' UNION ALL SELECT hour_start AS time, 'Simulated stops' AS metric, simulated_stop_count AS value FROM public.il14_route_hourly WHERE $__timeFilter(hour_start) AND dataset_id ~ '${dataset:regex}' AND ('${route:raw}' = '.*' OR route_id IN (${route:sqlstring})) AND hour_start::date::text ~ '${service_date:regex}' ORDER BY time",
+          "datasource": {"type": "postgres", "uid": "il14-postgres"}
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Model predictions on holdout",
+      "type": "timeseries",
+      "description": "Predictions use only retained chronological holdout rows. Historical MBTA model predictions are forecasts, not observed arrivals.",
+      "datasource": {"type": "postgres", "uid": "il14-postgres"},
+      "gridPos": {"h": 10, "w": 24, "x": 0, "y": 22},
+      "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []},
+      "options": {"legend": {"displayMode": "table", "placement": "bottom"}, "tooltip": {"mode": "multi"}},
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawSql": "SELECT scheduled_arrival_at AS time, CASE WHEN dataset_id LIKE 'mbta-history:%' THEN 'Model predictions on historical MBTA' ELSE 'Model predictions on simulation' END AS metric, predicted_delay_seconds AS value FROM public.il14_delay_predictions WHERE $__timeFilter(scheduled_arrival_at) AND ('${route:raw}' = '.*' OR route_id IN (${route:sqlstring})) AND dataset_id ~ '${dataset:regex}' AND service_date::text ~ '${service_date:regex}' ORDER BY scheduled_arrival_at",
+          "datasource": {"type": "postgres", "uid": "il14-postgres"}
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Punctuality within five minutes",
+      "type": "timeseries",
+      "description": "Percentage of actual or forecast stop arrivals within ±300 seconds of schedule. Series names identify observed, simulated, and MBTA realtime-estimated values.",
+      "datasource": {"type": "postgres", "uid": "il14-postgres"},
+      "gridPos": {"h": 10, "w": 24, "x": 0, "y": 32},
+      "fieldConfig": {"defaults": {"unit": "percent", "min": 0, "max": 100}, "overrides": []},
+      "options": {"legend": {"displayMode": "table", "placement": "bottom"}, "tooltip": {"mode": "multi"}},
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawSql": "SELECT date_trunc('hour', scheduled_arrival_at) AS time, CASE WHEN kind = 'observed' THEN 'Observed MBTA arrival punctuality (holdout)' ELSE 'Simulated arrival punctuality (holdout)' END AS metric, 100.0 * AVG(CASE WHEN ABS(actual_delay_seconds) <= 300 THEN 1.0 ELSE 0.0 END) AS value FROM public.il14_model_evaluation WHERE $__timeFilter(scheduled_arrival_at) AND ('${route:raw}' = '.*' OR route_id IN (${route:sqlstring})) AND dataset_id ~ '${dataset:regex}' AND service_date::text ~ '${service_date:regex}' GROUP BY time, kind UNION ALL SELECT date_trunc('hour', scheduled_arrival_at) AS time, CASE WHEN kind = 'predicted' THEN 'MBTA realtime estimated punctuality' ELSE 'Simulated arrival punctuality' END AS metric, 100.0 * AVG(CASE WHEN ABS(delay_seconds) <= 300 THEN 1.0 ELSE 0.0 END) AS value FROM public.il14_stop_delays WHERE $__timeFilter(scheduled_arrival_at) AND ('${route:raw}' = '.*' OR route_id IN (${route:sqlstring})) AND dataset_id ~ '${dataset:regex}' AND service_date::text ~ '${service_date:regex}' GROUP BY time, kind ORDER BY time",
+          "datasource": {"type": "postgres", "uid": "il14-postgres"}
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Observed holdout versus model prediction",
+      "type": "timeseries",
+      "description": "The observed series is actual MBTA LAMP arrival delay; the model series is its prediction. Simulated holdout labels are shown separately.",
+      "datasource": {"type": "postgres", "uid": "il14-postgres"},
+      "gridPos": {"h": 10, "w": 24, "x": 0, "y": 42},
+      "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []},
+      "options": {"legend": {"displayMode": "table", "placement": "bottom"}, "tooltip": {"mode": "multi"}},
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawSql": "SELECT scheduled_arrival_at AS time, CASE WHEN kind = 'observed' THEN 'Observed MBTA actual delay (LAMP holdout)' ELSE 'Simulated holdout actual delay' END AS metric, actual_delay_seconds AS value FROM public.il14_model_evaluation WHERE $__timeFilter(scheduled_arrival_at) AND ('${route:raw}' = '.*' OR route_id IN (${route:sqlstring})) AND dataset_id ~ '${dataset:regex}' AND service_date::text ~ '${service_date:regex}' UNION ALL SELECT scheduled_arrival_at AS time, CASE WHEN dataset_id LIKE 'mbta-history:%' THEN 'Model prediction on historical MBTA' ELSE 'Model prediction on simulation' END AS metric, predicted_delay_seconds AS value FROM public.il14_model_evaluation WHERE $__timeFilter(scheduled_arrival_at) AND ('${route:raw}' = '.*' OR route_id IN (${route:sqlstring})) AND dataset_id ~ '${dataset:regex}' AND service_date::text ~ '${service_date:regex}' ORDER BY time",
+          "datasource": {"type": "postgres", "uid": "il14-postgres"}
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Source freshness and stale-data alerts",
+      "type": "table",
+      "description": "Service health indicators: age is measured against each source's expected refresh cadence; ALERT indicates stale or missing data.",
+      "datasource": {"type": "postgres", "uid": "il14-postgres"},
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 52},
+      "fieldConfig": {"defaults": {"custom": {"align": "auto", "displayMode": "auto"}}, "overrides": []},
+      "options": {"showHeader": true, "cellHeight": "sm"},
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawSql": "WITH freshness AS (SELECT 'MBTA realtime vehicle positions' AS source, MAX(vehicle_timestamp) AS latest_at, 300 AS stale_after_seconds FROM public.il14_latest_vehicle_positions UNION ALL SELECT 'MBTA realtime and simulated route metrics' AS source, MAX(computed_at) AS latest_at, 86400 AS stale_after_seconds FROM public.il14_route_hourly UNION ALL SELECT 'Model holdout predictions' AS source, MAX(computed_at) AS latest_at, 172800 AS stale_after_seconds FROM public.il14_delay_predictions UNION ALL SELECT 'Stop arrival estimates and simulation' AS source, MAX(event_time) AS latest_at, 300 AS stale_after_seconds FROM public.il14_stop_delays) SELECT source, latest_at, CASE WHEN latest_at IS NULL THEN NULL ELSE FLOOR(EXTRACT(EPOCH FROM (NOW() - latest_at)))::BIGINT END AS age_seconds, stale_after_seconds, CASE WHEN latest_at IS NULL THEN 'NO DATA' WHEN latest_at < NOW() - stale_after_seconds * INTERVAL '1 second' THEN 'ALERT' ELSE 'OK' END AS status FROM freshness ORDER BY source",
+          "datasource": {"type": "postgres", "uid": "il14-postgres"}
+        }
+      ]
+    }
+  ],
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {"type": "grafana", "uid": "-- Grafana --"},
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "links": []
+}

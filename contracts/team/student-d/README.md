@@ -19,6 +19,26 @@ V1 trains and evaluates on simulated arrivals. The target is `delay_seconds` fro
 
 Provide `spark-submit ml/train.py --dataset-id <sim:run-id> --model-version <version>` and `spark-submit ml/predict.py --model-version <version>`. B supplies the version and passes the same one to both jobs. Reuse an existing complete training artifact for the same version. Stage artifacts until complete and return nonzero on a failed run.
 
+### Historical MBTA backtest
+
+An optional offline mode trains on actual historical MBTA stop arrivals from LAMP Parquet data. It is not simulation data and is never labeled `kind=simulated`. The job joins `bus_vehicle_events.trip_id_gtfs`, `stop_id` and `gtfs_stop_sequence` to the 2026 GTFS `stop_times.trip_id`, `stop_id` and `stop_sequence`, requiring the service date to fall within the GTFS active-date range. Its label is observed `tm_actual_arrival_dt` minus the GTFS scheduled arrival, with GTFS times converted using the agency timezone and noon-based elapsed-time rule. Records without an actual arrival or a valid schedule match are excluded.
+
+Use dataset IDs in the `mbta-history:YYYYMMDD-YYYYMMDD` form. With the five supplied service dates, the chronological split uses November 16–19 for training and November 20 for holdout. The completed model artifact records source filenames, public source URLs, local-file SHA-256 digests, split dates, metrics and exact holdout rows. Predictions retain this historical dataset ID, and the dashboard labels them **Model predictions on historical MBTA**. This mode does not write historical rows into `silver/stop_delays_v1`; the existing simulated-Silver training path remains the default.
+
+```bash
+spark-submit --packages org.apache.hudi:hudi-spark3.5-bundle_2.12:1.1.1,org.apache.hadoop:hadoop-aws:3.3.4 \
+  ml/train.py --source mbta-history --dataset-id mbta-history:20261116-20261120 \
+  --model-version mbta-lamp-20261116-20-v1 \
+  --event-parquet data/mbta/20261116.parquet \
+  --event-parquet data/mbta/20261117.parquet \
+  --event-parquet data/mbta/20261118.parquet \
+  --event-parquet data/mbta/20261119.parquet \
+  --event-parquet data/mbta/20261120.parquet \
+  --gtfs-stop-times data/mbta/stop_times.parquet
+spark-submit --packages org.apache.hudi:hudi-spark3.5-bundle_2.12:1.1.1,org.apache.hadoop:hadoop-aws:3.3.4 \
+  ml/predict.py --model-version mbta-lamp-20261116-20-v1
+```
+
 ## Grafana
 
 Provide a PostgreSQL serving database (`il14`), a Grafana PostgreSQL datasource, and `spark-submit grafana/refresh_serving.py`. Refresh the relations below from Hudi snapshots, through staging and one transaction so Grafana sees complete reads. Each relation uses the logical columns of its source schema. Map UTC timestamps to PostgreSQL `timestamptz`.
@@ -31,6 +51,12 @@ Provide a PostgreSQL serving database (`il14`), a Grafana PostgreSQL datasource,
 
 Initialize the prediction relation with the contracted columns even if its Hudi table has never been created. Treat an absent prediction path as an empty input on the initial refresh. An unreadable or invalid existing table fails the refresh.
 
-Expose a vehicle map and hourly estimates for live or simulated datasets, with clear labels for **MBTA predicted delay**, **simulated delay**, and **model predictions on simulation**. Show stop counts alongside averages. Let users filter by route, date range and dataset where applicable. Query only the serving database from Grafana. Give Grafana a read-only login and keep write credentials for the refresh job.
+Expose a vehicle map and hourly estimates for live or simulated datasets, with clear labels for **MBTA predicted delay**, **simulated delay**, **model predictions on simulation**, and **Model predictions on historical MBTA**. Show stop counts alongside averages. Let users filter by route, date range and dataset where applicable. Query only the serving database from Grafana. Give Grafana a read-only login and keep write credentials for the refresh job.
 
-**Acceptance:** A refresh exposes the fixture's live estimate and simulated delay separately. Grafana shows a position and both route-hour series. A training run on at least five simulator service dates saves a model and publishes holdout predictions, with date split and metrics recorded.
+**Acceptance:** A refresh exposes the fixture's live estimate and simulated delay separately. Grafana shows a position and both route-hour series. The default training run on at least five simulator service dates saves a model and publishes holdout predictions. The optional historical MBTA run uses matched actual arrivals and five chronological service dates; both modes record split dates and MAE metrics.
+
+## Repository entry points
+
+- `ml/train.py`, `ml/historical.py` and `ml/predict.py` implement the staged, versioned MLlib runs and Hudi Gold upsert. Detailed commands and artifact contents are in [`grafana/README.md`](../../../grafana/README.md#student-d-ml-and-grafana-serving).
+- `grafana/refresh_serving.py` refreshes the three PostgreSQL serving relations from Hudi snapshots. It initializes the predictions relation even before the first ML run.
+- Grafana datasource, dashboard-provider and dashboard definitions are under `grafana/provisioning/` and `grafana/dashboards/`. Use the separate read-only Grafana database login described in the D handoff guide.

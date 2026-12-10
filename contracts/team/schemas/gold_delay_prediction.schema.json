@@ -29,7 +29,7 @@
     },
     "dataset_id": {
       "type": "string",
-      "pattern": "^sim:[a-z0-9]+(?:-[a-z0-9]+)*$"
+      "pattern": "^(?:sim:[a-z0-9]+(?:-[a-z0-9]+)*|mbta-history:\\d{8}-\\d{8})$"
     },
     "stop_key": {
       "type": "string",
