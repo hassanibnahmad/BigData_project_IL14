@@ -78,3 +78,16 @@ The daily Airflow DAGs can use the same one-off commands once integrated.
 The historical observed-arrival jobs currently take local input and output
 paths. They and the Grafana panels for observed Gold are separate from the
 live startup.
+
+## CI and release images
+
+The [CI workflow](../../.github/workflows/ci.yml) checks pull requests targeting
+`main` and pushes to `stream`. It validates Compose, builds both images and
+runs the Spark fixtures inside the built Spark image. A successful run on
+`main` publishes the same tested images to GitHub Container Registry using
+the full commit SHA as the tag.
+
+Compose can select those registry images with `IL14_IMAGE_PREFIX` set to
+`ghcr.io/hassanibnahmad/bigdata_project_il14` and `IL14_IMAGE_TAG` set to the
+release commit SHA. The existing manual build commands keep their local image
+names by default. CI requires no Kafka, MinIO, or VPS credentials.

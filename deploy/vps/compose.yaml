@@ -7,7 +7,7 @@ x-logging: &logging
     max-file: "3"
 
 x-producer: &producer
-  image: il14-producer:${IL14_IMAGE_TAG:-local}
+  image: "${IL14_IMAGE_PREFIX:-il14}-producer:${IL14_IMAGE_TAG:-local}"
   build:
     context: ../..
     dockerfile: deploy/vps/Dockerfile
@@ -28,7 +28,7 @@ x-spark-env: &spark-env
   AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?Set the IL-14 MinIO secret key}
 
 x-spark: &spark
-  image: il14-spark:${IL14_IMAGE_TAG:-local}
+  image: "${IL14_IMAGE_PREFIX:-il14}-spark:${IL14_IMAGE_TAG:-local}"
   build:
     context: ../..
     dockerfile: deploy/vps/Dockerfile

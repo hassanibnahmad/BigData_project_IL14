@@ -1,0 +1,64 @@
+name: Build application images
+
+on:
+  workflow_call:
+    inputs:
+      publish:
+        type: boolean
+        default: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Set image references
+        run: |
+          echo "IL14_IMAGE_PREFIX=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+          echo "IL14_IMAGE_TAG=$GITHUB_SHA" >> "$GITHUB_ENV"
+
+      - name: Validate deployment configuration
+        env:
+          AWS_ACCESS_KEY_ID: ci-placeholder
+          AWS_SECRET_ACCESS_KEY: ci-placeholder
+          POSTGRES_PASSWORD: ci-placeholder
+          GRAFANA_DB_PASSWORD: ci-placeholder
+          GRAFANA_ADMIN_PASSWORD: ci-placeholder
+        run: |
+          docker compose --env-file deploy/vps/.env.example -f deploy/vps/compose.yaml config --quiet
+          sh -n deploy/vps/grafana-reader.sh
+          sh -n deploy/vps/refresh.sh
+          python3 -m json.tool grafana/dashboards/il14_overview.json >/dev/null
+
+      - name: Build and check producer image
+        run: |
+          producer_image="$IL14_IMAGE_PREFIX-producer:$IL14_IMAGE_TAG"
+          docker build --file deploy/vps/Dockerfile --target producer --tag "$producer_image" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+          docker run --rm --network none "$producer_image" python -c \
+            'import kafka_ingestion.producer; import kafka_ingestion.stop_times_producer'
+
+      - name: Build and check Spark image
+        run: |
+          spark_image="$IL14_IMAGE_PREFIX-spark:$IL14_IMAGE_TAG"
+          docker build --file deploy/vps/Dockerfile --target spark --tag "$spark_image" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+          docker run --rm --network none "$spark_image" python -c \
+            'from grafana.refresh_serving import refresh_serving_database'
+          docker run --rm --network none "$spark_image" python -m spark.offline
+          docker run --rm --network none "$spark_image" python -m spark.mbta_fixture
+
+      - name: Publish the tested images
+        if: inputs.publish
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$IL14_IMAGE_PREFIX-producer:$IL14_IMAGE_TAG"
+          docker push "$IL14_IMAGE_PREFIX-spark:$IL14_IMAGE_TAG"
