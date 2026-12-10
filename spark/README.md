@@ -1,5 +1,34 @@
 # Student C — Spark processing
 
+## Historical observed delays
+
+The batch job reads a daily MBTA LAMP `bus_vehicle_events` Parquet file and the
+matching year's LAMP GTFS archive `stop_times` Parquet file. It uses
+`tm_actual_arrival_dt` for the observed time and joins `trip_id_gtfs`, `stop_id`
+and `gtfs_stop_sequence` to the archived timetable records valid on the
+requested MBTA service date. Both timestamps are retained in UTC.
+
+For Route 1 on November 20, 2026, download the [arrival records](https://performancedata.mbta.com/lamp/bus_vehicle_events/20261120.parquet)
+and [GTFS stop times](https://performancedata.mbta.com/lamp/gtfs_archive/2026/stop_times.parquet).
+With Java 17 and Spark 3.5.9 for Scala 2.12, run from the repository root:
+
+```bash
+spark-submit --packages org.apache.hudi:hudi-spark3.5-bundle_2.12:1.1.1 \
+  spark/observed_delays.py \
+  --arrivals /tmp/il14-historical-data/20261120.parquet \
+  --gtfs-stop-times /tmp/il14-historical-data/stop_times_2026.parquet \
+  --service-date 2026-11-20 --route-id 1 \
+  --local-root /tmp/il14-observed-route1
+```
+
+The separate Copy-on-Write table is `silver/mbta_observed_stop_delays_v1` below
+the local root. Each matched visit has a stable `stop_key`, service date, route,
+trip, stop, stop sequence, both timestamps, signed delay in seconds and
+computation time. Rerunning the same inputs upserts those visit keys. The job
+reports raw arrival row counts and distinct candidate visit counts separately.
+It excludes missing timestamps, missing GTFS identities, unmatched schedules
+and visits with conflicting timestamps. Running with zero matches fails.
+
 ## Offline fixture
 
 This local PySpark job reads the shared Kafka fixture as a batch, validates the JSON payloads, joins stop events to the extracted GTFS files, and computes Silver rows, quarantine records and Gold route-hour metrics. The job checks these results against the contract fixture and exits with an error if they differ.
