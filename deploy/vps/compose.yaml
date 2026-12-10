@@ -1,0 +1,119 @@
+name: il14-app
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-producer: &producer
+  image: il14-producer:${IL14_IMAGE_TAG:-local}
+  build:
+    context: ../..
+    dockerfile: deploy/vps/Dockerfile
+    target: producer
+  init: true
+  restart: unless-stopped
+  mem_limit: 256m
+  logging: *logging
+  environment:
+    KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:?Set the existing IL-14 Kafka listener}
+    MBTA_ROUTES: ${MBTA_ROUTES:-1}
+    MBTA_API_KEY: ${MBTA_API_KEY:-}
+
+x-spark-env: &spark-env
+  IL14_S3_ENDPOINT: ${IL14_S3_ENDPOINT:?Set the existing IL-14 MinIO S3 endpoint}
+  IL14_BUCKET: ${IL14_BUCKET:-il14}
+  AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?Set the IL-14 MinIO access key}
+  AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?Set the IL-14 MinIO secret key}
+
+x-spark: &spark
+  image: il14-spark:${IL14_IMAGE_TAG:-local}
+  build:
+    context: ../..
+    dockerfile: deploy/vps/Dockerfile
+    target: spark
+  init: true
+  restart: unless-stopped
+  mem_limit: 2g
+  stop_grace_period: 60s
+  logging: *logging
+
+x-stream-env: &stream-env
+  <<: *spark-env
+  KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:?Set the existing IL-14 Kafka listener}
+
+services:
+  producer-positions:
+    <<: *producer
+    command: ["python", "-m", "kafka_ingestion.producer"]
+
+  producer-stop-times:
+    <<: *producer
+    command: ["python", "-m", "kafka_ingestion.stop_times_producer"]
+
+  spark-positions:
+    <<: *spark
+    environment: *stream-env
+    command: ["python", "-m", "spark.stream", "--source", "positions", "--trigger", "continuous"]
+
+  spark-mbta:
+    <<: *spark
+    environment: *stream-env
+    command: ["python", "-m", "spark.stream", "--source", "mbta", "--trigger", "continuous"]
+
+  postgres:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    mem_limit: 512m
+    logging: *logging
+    environment:
+      POSTGRES_DB: il14
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set the IL-14 database password}
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:?Set the Grafana reader password}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ../../grafana/init_db.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./grafana-reader.sh:/docker-entrypoint-initdb.d/02-grafana-reader.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d il14"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  grafana:
+    image: grafana/grafana:10.4.0
+    restart: unless-stopped
+    mem_limit: 512m
+    logging: *logging
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set the Grafana admin password}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:?Set the Grafana reader password}
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3300}:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana-datasource.yaml:/etc/grafana/provisioning/datasources/datasource.yaml:ro
+      - ../../grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ../../grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  serving-refresh:
+    <<: *spark
+    environment:
+      <<: *spark-env
+      IL14_GRAFANA_DB_URL: postgresql://postgres:5432/il14
+      IL14_GRAFANA_DB_PASSWORD: ${POSTGRES_PASSWORD:?Set the IL-14 database password}
+      IL14_REFRESH_SECONDS: ${IL14_REFRESH_SECONDS:-60}
+    command: ["/bin/sh", "/app/refresh.sh"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  grafana_data:

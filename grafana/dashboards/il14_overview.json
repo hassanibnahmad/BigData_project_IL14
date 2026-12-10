@@ -227,7 +227,7 @@
         "basemap": {
           "config": {},
           "name": "Layer 0",
-          "type": "open-street-map"
+          "type": "osm-standard"
         },
         "controls": {
           "mouseWheelZoom": true,
