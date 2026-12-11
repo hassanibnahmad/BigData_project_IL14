@@ -2,11 +2,9 @@
 
 import argparse
 import os
-import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit, parse_qs
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -16,6 +14,7 @@ from psycopg2.extras import execute_values
 from pyspark.sql import Window, functions as F
 
 from ml.common import GOLD_PREDICTIONS
+from spark.position_serving import latest_position_rows, parse_db_credentials
 from spark.storage import (
     GOLD_HOURLY,
     SILVER_POSITIONS,
@@ -26,29 +25,6 @@ from spark.storage import (
 )
 
 INIT_SQL_PATH = Path(__file__).resolve().parent / "init_db.sql"
-
-
-def parse_db_credentials():
-    """Extract connection parameters from environment or defaults."""
-    url = os.environ.get("IL14_GRAFANA_DB_URL", "postgresql://postgres:postgres@localhost:5432/il14")
-    # If JDBC URL format jdbc:postgresql://...
-    if url.startswith("jdbc:"):
-        url = url[5:]
-    parsed = urlsplit(url)
-
-    user = os.environ.get("IL14_GRAFANA_DB_USER") or parsed.username or "postgres"
-    password = os.environ.get("IL14_GRAFANA_DB_PASSWORD") or parsed.password or "postgres"
-    host = parsed.hostname or "localhost"
-    port = parsed.port or 5432
-    database = parsed.path.lstrip("/") or "il14"
-
-    return {
-        "dbname": database,
-        "user": user,
-        "password": password,
-        "host": host,
-        "port": port,
-    }
 
 
 def ensure_schema(conn):
@@ -74,22 +50,7 @@ def get_latest_positions(spark, root):
     """Silver positions, latest per vehicle by vehicle_timestamp, then event_id."""
     uri = f"{root}/{SILVER_POSITIONS}"
     df = read_table_safe(spark, uri)
-    if df is None or df.isEmpty():
-        return []
-    window = Window.partitionBy("vehicle_id").orderBy(
-        F.desc("vehicle_timestamp"), F.desc("event_id")
-    )
-    latest = (
-        df.withColumn("_rank", F.row_number().over(window))
-        .filter(F.col("_rank") == 1)
-        .drop("_rank")
-    )
-    cols = [
-        "vehicle_id", "event_id", "source", "route_id", "trip_id",
-        "latitude", "longitude", "vehicle_timestamp", "ingested_at",
-        "kafka_topic", "kafka_partition", "kafka_offset", "kafka_timestamp",
-    ]
-    return [tuple(row[c] for c in cols) for row in latest.select(*cols).collect()]
+    return [] if df is None else latest_position_rows(df)
 
 
 def get_route_hourly(spark, root):
@@ -124,6 +85,7 @@ def get_delay_predictions(spark, root):
 
 def refresh_serving_database(spark, root):
     """Refresh all serving tables within a single atomic transaction."""
+    refresh_positions = os.environ.get("IL14_REFRESH_POSITIONS", "true").lower() != "false"
     db_config = parse_db_credentials()
     print(f"Connecting to serving database {db_config['dbname']} on {db_config['host']}:{db_config['port']}...")
     conn = psycopg2.connect(**db_config)
@@ -132,27 +94,30 @@ def refresh_serving_database(spark, root):
         ensure_schema(conn)
 
         print("Reading source snapshots from lakehouse...")
-        positions = get_latest_positions(spark, root)
+        positions = get_latest_positions(spark, root) if refresh_positions else None
         route_hourly = get_route_hourly(spark, root)
         predictions = get_delay_predictions(spark, root)
 
-        print(f"Extracted {len(positions)} vehicle positions, {len(route_hourly)} route hours, {len(predictions)} ML predictions")
+        print(f"Extracted {len(route_hourly)} route hours, {len(predictions)} ML predictions")
+        if positions is not None:
+            print(f"Extracted {len(positions)} vehicle positions")
 
         with conn:
             with conn.cursor() as cur:
-                # 1. Staging and atomic swap for il14_latest_vehicle_positions
-                cur.execute("CREATE TEMP TABLE tmp_pos (LIKE il14_latest_vehicle_positions INCLUDING ALL) ON COMMIT DROP;")
-                if positions:
-                    query = """
-                        INSERT INTO tmp_pos (
-                            vehicle_id, event_id, source, route_id, trip_id,
-                            latitude, longitude, vehicle_timestamp, ingested_at,
-                            kafka_topic, kafka_partition, kafka_offset, kafka_timestamp
-                        ) VALUES %s
-                    """
-                    execute_values(cur, query, positions)
-                cur.execute("TRUNCATE il14_latest_vehicle_positions;")
-                cur.execute("INSERT INTO il14_latest_vehicle_positions SELECT * FROM tmp_pos;")
+                if positions is not None:
+                    # 1. Staging and atomic swap for il14_latest_vehicle_positions
+                    cur.execute("CREATE TEMP TABLE tmp_pos (LIKE il14_latest_vehicle_positions INCLUDING ALL) ON COMMIT DROP;")
+                    if positions:
+                        query = """
+                            INSERT INTO tmp_pos (
+                                vehicle_id, event_id, source, route_id, trip_id,
+                                latitude, longitude, vehicle_timestamp, ingested_at,
+                                kafka_topic, kafka_partition, kafka_offset, kafka_timestamp
+                            ) VALUES %s
+                        """
+                        execute_values(cur, query, positions)
+                    cur.execute("TRUNCATE il14_latest_vehicle_positions;")
+                    cur.execute("INSERT INTO il14_latest_vehicle_positions SELECT * FROM tmp_pos;")
 
                 # 2. Staging and atomic swap for il14_route_hourly
                 cur.execute("CREATE TEMP TABLE tmp_hourly (LIKE il14_route_hourly INCLUDING ALL) ON COMMIT DROP;")

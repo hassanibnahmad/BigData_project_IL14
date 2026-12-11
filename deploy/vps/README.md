@@ -53,6 +53,12 @@ docker compose -f deploy/vps/compose.yaml --env-file .env.vps exec -T postgres \
    FROM il14_latest_vehicle_positions GROUP BY route_id;"
 ```
 
+On the VPS, `spark-positions` publishes accepted positions to PostgreSQL after
+each completed Hudi batch. The dashboard refresh skips that table and continues
+to refresh the hourly metrics and ML outputs. When upgrading an existing stack,
+rebuild the Spark image and recreate `serving-refresh` before recreating
+`spark-positions` so the previous refresh stops replacing live positions first.
+
 Verify a fresh Route 1 bus on the map, then restart `spark-positions` and check
 that the source advances again. The process logs and `docker stats --no-stream`
 help diagnose slow microbatches or pressure on the shared host.

@@ -12,6 +12,7 @@ if __package__ in (None, ""):
 from pyspark.sql import functions as F
 
 from spark.mbta_live import stage_batch
+from spark.position_serving import parse_db_credentials, publish_latest_positions
 from spark.processing import process_positions, process_stops, read_gtfs
 from spark.storage import (
     SILVER_DELAYS, SILVER_POSITIONS, required_env, session, storage_root, upsert_hudi, write_quarantine,
@@ -42,7 +43,8 @@ def kafka_records(spark, bootstrap, topic):
     )
 
 
-def start_stream(spark, *, source, trigger, root):
+def start_stream(spark, *, source, trigger, root, publish_positions=False):
+    db_config = parse_db_credentials() if publish_positions else None
     bootstrap = os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
     if source == "mbta":
         predictions_topic = os.environ.get("KAFKA_PREDICTIONS_TOPIC", "predictions_arrets")
@@ -67,6 +69,9 @@ def start_stream(spark, *, source, trigger, root):
                 silver, rejected = process_stops(batch, gtfs) if gtfs else process_positions(batch)
                 upsert_hudi(silver, root, table, key="event_id", ordering="kafka_offset")
                 write_quarantine(spark, rejected, root)
+                if db_config is not None:
+                    published = publish_latest_positions(silver, db_config)
+                    print(f"Published {published} vehicle positions to PostgreSQL for batch {epoch}", flush=True)
             print(f"Completed {source} batch {epoch}", flush=True)
         finally:
             batch.unpersist()
@@ -86,7 +91,10 @@ def main():
     parser.add_argument("--source", choices=(*SOURCES, "mbta"), required=True)
     parser.add_argument("--trigger", choices=("available-now", "continuous"), default="available-now")
     parser.add_argument("--local-root", type=Path, help="Use an isolated local Hudi and checkpoint directory")
+    parser.add_argument("--publish-positions", action="store_true", help="Update the latest vehicle positions in PostgreSQL")
     args = parser.parse_args()
+    if args.publish_positions and args.source != "positions":
+        parser.error("--publish-positions requires --source positions")
     root = storage_root(args.local_root)
     spark = session(f"IL14 Silver {args.source}", root)
     spark.sparkContext.setLogLevel("WARN")
@@ -97,7 +105,9 @@ def main():
 
     signal.signal(signal.SIGTERM, stop_requested)
     try:
-        query = start_stream(spark, source=args.source, trigger=args.trigger, root=root)
+        query = start_stream(
+            spark, source=args.source, trigger=args.trigger, root=root, publish_positions=args.publish_positions,
+        )
         query.awaitTermination()
     except KeyboardInterrupt:
         print(f"Stopping {args.source} stream", flush=True)

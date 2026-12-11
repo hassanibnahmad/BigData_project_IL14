@@ -54,8 +54,14 @@ services:
 
   spark-positions:
     <<: *spark
-    environment: *stream-env
-    command: ["python", "-m", "spark.stream", "--source", "positions", "--trigger", "continuous"]
+    environment:
+      <<: *stream-env
+      IL14_GRAFANA_DB_URL: postgresql://postgres:5432/il14
+      IL14_GRAFANA_DB_PASSWORD: ${POSTGRES_PASSWORD:?Set the IL-14 database password}
+    command: ["python", "-m", "spark.stream", "--source", "positions", "--trigger", "continuous", "--publish-positions"]
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   spark-mbta:
     <<: *spark
@@ -108,6 +114,7 @@ services:
       <<: *spark-env
       IL14_GRAFANA_DB_URL: postgresql://postgres:5432/il14
       IL14_GRAFANA_DB_PASSWORD: ${POSTGRES_PASSWORD:?Set the IL-14 database password}
+      IL14_REFRESH_POSITIONS: "false"
       IL14_REFRESH_SECONDS: ${IL14_REFRESH_SECONDS:-60}
     command: ["/bin/sh", "/app/refresh.sh"]
     depends_on:
