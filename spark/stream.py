@@ -5,6 +5,7 @@ import os
 import signal
 import sys
 from pathlib import Path
+from time import perf_counter
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -60,6 +61,7 @@ def start_stream(spark, *, source, trigger, root, publish_positions=False):
         gtfs = read_gtfs(spark, required_env("IL14_GTFS_URI")) if source == "stops" else None
 
     def process_batch(batch, epoch):
+        started = perf_counter()
         batch = batch.persist()
         try:
             if source == "mbta":
@@ -67,11 +69,24 @@ def start_stream(spark, *, source, trigger, root, publish_positions=False):
                             schedules_topic=schedules_topic)
             else:
                 silver, rejected = process_stops(batch, gtfs) if gtfs else process_positions(batch)
+                prepared = perf_counter()
                 upsert_hudi(silver, root, table, key="event_id", ordering="kafka_offset")
+                hudi_written = perf_counter()
                 write_quarantine(spark, rejected, root)
+                quarantine_written = perf_counter()
                 if db_config is not None:
                     published = publish_latest_positions(silver, db_config)
+                    finished = perf_counter()
                     print(f"Published {published} vehicle positions to PostgreSQL for batch {epoch}", flush=True)
+                    print(
+                        f"Position batch timings batch={epoch} vehicle_candidates={published} "
+                        f"prepare_ms={(prepared - started) * 1000:.0f} "
+                        f"hudi_ms={(hudi_written - prepared) * 1000:.0f} "
+                        f"quarantine_ms={(quarantine_written - hudi_written) * 1000:.0f} "
+                        f"postgres_publish_ms={(finished - quarantine_written) * 1000:.0f} "
+                        f"total_ms={(finished - started) * 1000:.0f}",
+                        flush=True,
+                    )
             print(f"Completed {source} batch {epoch}", flush=True)
         finally:
             batch.unpersist()
