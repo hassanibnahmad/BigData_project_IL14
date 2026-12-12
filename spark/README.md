@@ -97,6 +97,16 @@ Use fresh topics and a new state directory for a new fixture run. Publish the fi
 - Shared deployment omits `--local-root` and sets `IL14_BUCKET`, `IL14_S3_ENDPOINT`, `AWS_ACCESS_KEY_ID`, and `AWS_SECRET_ACCESS_KEY`. Provide the exact GTFS snapshot URI to the stop stream. Make the Python modules and dependencies available to all Spark workers and the contract files available to the driver.
 - For the hourly job, use UTC hour boundaries. The start is inclusive and the end is exclusive. In Airflow, use B's agreed hourly window. [Student C contract](../contracts/team/student-c/README.md)
 
+Use `--publish-positions` with `--source positions` to launch a second Spark
+query from the same Kafka topic. It validates each position and upserts the
+latest GPS report per vehicle to PostgreSQL. It owns its PostgreSQL table,
+runs on a three-second trigger in continuous mode, and checkpoints separately
+from Hudi at `checkpoints/silver/vehicle_positions_postgres_v1`. An empty
+continuous checkpoint begins at the latest Kafka offsets. `available-now`
+starts at the earliest offsets when using a fresh checkpoint. Both queries
+share one Spark process, so a failed query may restart that process under
+the deployment's restart policy.
+
 ## Live MBTA input from Student A
 
 A publishes `predictions_arrets` and `horaires_theoriques` alongside the existing position topic. Select `--source mbta` to consume the two new topics. This source uses the published schedules and does not require `IL14_GTFS_URI`. The original `--source stops` remains available for the simulator and its GTFS snapshot.

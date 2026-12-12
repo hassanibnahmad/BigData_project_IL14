@@ -44,7 +44,7 @@ docker compose -f deploy/vps/compose.yaml --env-file .env.vps logs --tail=60 \
   producer-positions producer-stop-times spark-positions spark-mbta serving-refresh
 ```
 
-Track the timestamps in PostgreSQL across two refreshes while buses are active:
+Track the timestamps in PostgreSQL across two live batches while buses are active:
 
 ```bash
 docker compose -f deploy/vps/compose.yaml --env-file .env.vps exec -T postgres \
@@ -53,11 +53,22 @@ docker compose -f deploy/vps/compose.yaml --env-file .env.vps exec -T postgres \
    FROM il14_latest_vehicle_positions GROUP BY route_id;"
 ```
 
-On the VPS, `spark-positions` publishes accepted positions to PostgreSQL after
-each completed Hudi batch. The dashboard refresh skips that table and continues
-to refresh the hourly metrics and ML outputs. When upgrading an existing stack,
-rebuild the Spark image and recreate `serving-refresh` before recreating
-`spark-positions` so the previous refresh stops replacing live positions first.
+On the VPS, `spark-positions` runs two queries in one Spark process with
+two local worker threads and fair scheduling. The Hudi history query keeps
+its ten-second trigger and existing checkpoint. The PostgreSQL query uses a
+three-second trigger and `checkpoints/silver/vehicle_positions_postgres_v1`.
+Both validate the Kafka records independently. The live query starts at the
+latest Kafka offsets if its checkpoint is new and resumes that checkpoint
+after a restart. A position can reach PostgreSQL before Hudi commits it.
+
+The dashboard refresh skips the position table and continues to refresh the
+hourly metrics and ML outputs. Use the following to compare the live and
+history batch durations:
+
+```bash
+docker logs --since=5m il14-app-spark-positions-1 2>&1 |
+  grep -E 'Position (serving )?batch timings'
+```
 
 Verify a fresh Route 1 bus on the map, then restart `spark-positions` and check
 that the source advances again. The process logs and `docker stats --no-stream`

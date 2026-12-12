@@ -32,12 +32,13 @@ def storage_root(local_root):
     return f"s3a://{os.environ.get('IL14_BUCKET', 'il14')}"
 
 
-def session(name, root):
+def session(name, root, *, master="local[1]", scheduler_mode="FIFO"):
     python_exe = sys.executable.replace("\\", "/")
     hadoop_dir = hadoop_default.replace("\\", "/")
     builder = (
         SparkSession.builder.appName(name)
-        .master("local[1]")
+        .master(master)
+        .config("spark.scheduler.mode", scheduler_mode)
         .config("spark.sql.session.timeZone", "UTC")
         .config("spark.driver.host", "127.0.0.1")
         .config("spark.driver.bindAddress", "127.0.0.1")
